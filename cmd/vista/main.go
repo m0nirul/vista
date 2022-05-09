@@ -1,59 +1,71 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"log"
-	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
-	"github.com/vista-project/vista/internal/ingestion"
-	"github.com/vista-project/vista/pkg/geospatial"
+	"vista/internal/ingestion"
 )
 
 func main() {
-	log.Println("Starting Vista geospatial processing framework...")
+	log.SetFlags(log.LstdFlags | log.Lshortfile)
+	fmt.Println("Starting Vista geospatial data processing framework...")
 
-	// Initialize geospatial indexer
-	indexer := geospatial.NewQuadtreeIndexer()
-	log.Printf("Geospatial indexer initialized: %T\n", indexer)
+	// --- Kafka Ingester Setup ---
+	kafkaBrokers := []string{"localhost:9092"} // Default Kafka broker
+	kafkaTopic := "geospatial-data"
+	kafkaGroupID := "vista-processor"
 
-	// Initialize and start data ingestion (e.g., Kafka consumer)
-	// In a real application, this would run in a separate goroutine
-	kc := ingestion.NewKafkaConsumer("kafka-broker:9092", "vista-topic")
+	kafkaCfg := ingestion.KafkaConfig{
+		Brokers: kafkaBrokers,
+		Topic:   kafkaTopic,
+		GroupID: kafkaGroupID,
+	}
+
+	kafkaIngester, err := ingestion.NewKafkaIngester(kafkaCfg)
+	if err != nil {
+		log.Fatalf("Failed to create Kafka ingester: %v", err)
+	}
+
+	// Start Kafka ingester
+	messages, errs := kafkaIngester.Start()
+
+	// Handle messages and errors in separate goroutines
 	go func() {
-		// This is a simplified example. Error handling and graceful shutdown
-		// would be more robust in a production system.
-		log.Println("Starting Kafka ingestion...")
-		if err := kc.Start(); err != nil {
-			log.Fatalf("Failed to start Kafka consumer: %v", err)
+		for msg := range messages {
+			fmt.Printf("Received Kafka message (len %d): %s\n", len(msg), string(msg))
+			// TODO: Add actual processing pipeline here
 		}
 	}()
 
-	// Setup WebSockets API for front-end visualization clients
-	http.HandleFunc("/health", healthHandler)
-	http.HandleFunc("/ws", websocketHandler) // Placeholder for actual WebSocket handler
-	
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080" // Default port
+	go func() {
+		for err := range errs {
+			log.Printf("Kafka ingester error: %v", err)
+		}
+	}()
+
+	// --- Graceful Shutdown ---
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+
+	select {
+	case s := <-sigChan:
+		log.Printf("Received signal %s, shutting down...", s)
+	case <-time.After(30 * time.Second): // Run for a limited time for testing, replace with actual app loop
+		log.Println("Running for 30 seconds, then shutting down...")
 	}
 
-	log.Printf("Vista API server starting on :%s", port)
-	if err := http.ListenAndServe(":"+port, nil); err != nil {
-		log.Fatalf("Server failed to start: %v", err)
-	}
-}
+	// Stop ingesters gracefully
+	log.Println("Stopping ingesters...")
+	kafkaIngester.Stop()
 
-// healthHandler provides a simple health check endpoint.
-func healthHandler(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("OK"))
-}
+	// Wait for a short period to allow goroutines to finish
+	time.Sleep(1 * time.Second)
 
-// websocketHandler is a placeholder for the WebSockets connection handler.
-// In a real implementation, this would upgrade the connection and manage
-// real-time data streaming to clients.
-func websocketHandler(w http.ResponseWriter, r *http.Request) {
-	// TODO: Implement actual WebSocket upgrade and data streaming
-	log.Println("WebSocket connection requested (not yet implemented)")
-	http.Error(w, "WebSockets not implemented yet", http.StatusNotImplemented)
+	fmt.Println("Vista application stopped.")
 }
