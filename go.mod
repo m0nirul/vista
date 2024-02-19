@@ -1,7 +1,7 @@
 module vista
 
-go 1.20
+go 1.21
 
 require (
-	github.com/segmentio/kafka-go v0.4.40
+	github.com/confluentinc/confluent-kafka-go/v2 v2.3.0
 )

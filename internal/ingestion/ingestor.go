@@ -1,33 +1,24 @@
 package ingestion
 
-import (
-	"context"
-)
+import "context"
 
-// DataPoint represents a generic piece of geospatial data ingested.
-// This structure is designed to be flexible and can be extended with
-// specific geospatial fields (e.g., Lat, Lon, GeoJSON) in future commits.
-type DataPoint struct {
-	ID        string                 `json:"id"`         // Unique identifier for the data point
-	Timestamp int64                  `json:"timestamp"`  // Unix epoch milliseconds
-	Payload   map[string]interface{} `json:"payload"`    // Raw data payload, often JSON decoded
-	Source    string                 `json:"source"`     // Identifier for the ingestion source
+// Message represents a generic data point ingested from a source.
+type Message struct {
+	ID        string                 `json:"id"`
+	Payload   []byte                 `json:"payload"`
+	Timestamp int64                  `json:"timestamp"`
+	Metadata  map[string]interface{} `json:"metadata"`
 }
 
 // Ingestor defines the interface for data ingestion sources.
-// It provides methods to start and stop data consumption and
-// to provide a channel for ingested DataPoint objects.
-// This abstraction allows for easily plugging in different data sources
-// (e.g., Kafka, MQTT, file feeds) into the Vista framework.
+// Implementations should handle connecting to a source, consuming data,
+// and pushing standardized Message objects into the provided channel.
 type Ingestor interface {
-	// Start initiates the ingestor's consumption process.
-	// It returns a read-only channel where DataPoint objects will be delivered.
-	// The provided context allows for external cancellation of the ingestion routine.
-	Start(ctx context.Context) (<-chan DataPoint, error)
-
+	// Run starts the ingestion process. It blocks until the context is cancelled
+	// or an unrecoverable error occurs. Ingested messages are pushed to msgChan.
+	Run(ctx context.Context, msgChan chan<- Message) error
 	// Stop gracefully shuts down the ingestor, releasing any resources.
 	Stop() error
-
-	// SourceID returns a unique identifier for this specific ingestion source instance.
-	SourceID() string
+	// Name returns the unique name of the ingestor instance.
+	Name() string
 }
